@@ -28,7 +28,7 @@ $Game   = Join-Path $Repo 'game'
 $Proj   = 'sws'
 $Preset = 'win-amd64-relwithdebinfo'
 $KnownSha = '7C8D0274C61702246B099F4B4415FEF7FB9AE488'   # default.xex of the supported disc (media 7A985515, v0.0.0.6, built 2008-10-21)
-$BorrowSdk = 'E:\Projects\ForceUnleahsed2\tfu2-recomp\.deps\rexglue-sdk'   # same pinned ReXGlue 0.10 + tfu patch + rptr patch, already built
+$BorrowSdk = "$env:SWS_BORROW_SDK"   # optional: folder of an already built ReXGlue SDK with the same pin and patches, used read-only
 New-Item -ItemType Directory -Force $Logs, (Join-Path $Repo 'docs'), (Join-Path $Repo 'run') | Out-Null
 $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
 Start-Transcript -Path (Join-Path $Logs "setup_$stamp.log") | Out-Null
@@ -89,7 +89,7 @@ Step '3/6 ReXGlue SDK + init'
 # Borrowing is read-only: nothing is written into the TFU2 folder. Switch to -OwnSdk the day SWS needs its own SDK edit.
 if (-not $Sdk) {
     $own = Join-Path $Repo '.deps\rexglue-sdk'
-    $haveBorrow = Test-Path (Join-Path $BorrowSdk 'out\install\win-amd64\lib\cmake\rexglue')
+    $haveBorrow = [bool]$BorrowSdk -and (Test-Path (Join-Path $BorrowSdk 'out\install\win-amd64\lib\cmake\rexglue'))
     if ($OwnSdk -and -not (Test-Path (Join-Path $own '.git')) -and $haveBorrow) {
         # start from the TFU2 copy's source tree (already cloned and patched): no download. Its build output is not copied.
         Write-Host 'copying the TFU2 SDK source tree to .deps\rexglue-sdk (no download) ...'
