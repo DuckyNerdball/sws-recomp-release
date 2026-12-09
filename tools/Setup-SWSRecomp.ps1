@@ -189,12 +189,12 @@ function Codegen([string]$tag) {
             '0x' + $_.Matches[0].Groups[1].Value.Substring(2).ToUpper() } | Sort-Object -Unique
         $text = Get-Content $manifest -Raw
         $new  = @($targets | Where-Object { $text -notmatch [regex]::Escape("`"$_`"") })
-        if ($new.Count -eq 0) { Pop-Location; Fail "codegen failed and no new addresses to add. Tell Claude: codegen failed ($($script:cgLog))" }
+        if ($new.Count -eq 0) { Pop-Location; Fail "codegen failed and no new addresses to add. Log: $($script:cgLog)" }
         Add-Content $manifest (@("# $(Get-Date -Format yyyy-MM-dd): codegen 'target not in any function' ($($new.Count))") + ($new | ForEach-Object { "`"$_`" = {}" }))
         Write-Host "codegen try $try failed; declared $($new.Count) branch targets, retrying" -ForegroundColor Yellow
         Status "codegen: declared $($new.Count) branch targets ($($new -join ' '))"
     }
-    Pop-Location; Fail 'codegen still failing after 6 tries. Tell Claude: codegen failed 6 times (newest logs\codegen_*.log)'
+    Pop-Location; Fail 'codegen still failing after 6 tries (newest logs\codegen_*.log).'
 }
 Step '4/6 Configure + codegen'
 Push-Location $App
@@ -254,5 +254,5 @@ if ((Test-Path $exe) -and -not $NoLaunch -and -not $SkipBuild) {
         & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Tools 'Run-SWS.ps1') -AddMissing -Loops 6
     }
 }
-Write-Host "`nDone. Tell Claude 'done' - it reads logs\last_summary.txt and the screenshots itself." -ForegroundColor Green
+Write-Host "`nDone." -ForegroundColor Green
 exit 0

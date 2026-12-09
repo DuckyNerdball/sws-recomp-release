@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -118,15 +119,19 @@ std::atomic<bool> g_xma_warned{false};
 //   +0x1D0 which of the two decoder input buffers it fills next (strictly alternating)
 //   +0x1A4 its XMA service record: +0 {context handle, enabled}, +8 the XMA context, +0xC callback sub_82EC1440, +0x10 this
 // sub_82EC12C8 (FillPacket) refuses to hand over another packet while  +0x1B8 - +0x1BC >= 0xF00  (after the first two).
-// On the console that keeps the decoder's 15-block output ring from overflowing. Here the decoder delivers slightly fewer
-// samples than the table promises; the shortfall never comes back, so once it adds up to 0xF00 the stream waits forever:
-// the same stream stops at the same place every session (music after 20-60 s, ambience loops after one pass).
-// Until the missing samples are found in the decoder: when the throttle is closed and the mixer has pulled nothing for
-// 0.25 s (so nothing is on its way), write off the shortfall (+0x1BC = +0x1B8). SWS_DARE_FIX=0 turns that off.
+// On the console that keeps the decoder's 15-block output ring from overflowing. Here about 2650 samples stay held back
+// between the decoder and the mixer for the whole life of a stream (measured: flat, it does not grow), which leaves only
+// about 1180 samples of headroom under 0xF00. When a packet ends with more than that still inside the decoder (which
+// needs the next packet to emit it) the throttle closes and nothing can open it again: the same stream stops at the same
+// place every session (music after 20-60 s, ambience loops after one pass).
+// Until the held-back samples are found in the decoder: when the throttle is closed, the mixer has pulled nothing for
+// 0.25 s and the decoder has released both input buffers (so nothing is on its way), write the difference off
+// (+0x1BC = +0x1B8). Costs a gap of about a quarter second. SWS_DARE_FIX=0 turns it off.
 struct DareStream { uint32_t obj = 0, last_b = 0, last_pk = 0, win_min = 0xFFFFFFFFu, forgiven = 0, written_off = 0; double t_b = 0, win_t = 0, t0 = 0, t_fed = 0; bool starve_logged = false; };
 DareStream g_dare[128];
 bool g_dare_fix = true, g_dare_diag = false;
 std::atomic<uint32_t> g_dare_total{0};
+std::mutex g_dare_mu;      // the table below is normally touched by the game's one stream thread; the lock makes that a fact
 DareStream* DareSlot(uint8_t* base, uint32_t obj, double t) {
   DareStream* free_slot = nullptr; DareStream* oldest = &g_dare[0];
   for (auto& s : g_dare) {
@@ -144,6 +149,7 @@ DareStream* DareSlot(uint8_t* base, uint32_t obj, double t) {
 extern "C" void __imp__sub_82EC12C8(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" REX_FUNC(sub_82EC12C8) {   // FillPacket(stream* this, slot): 1 = packet handed to the decoder
   const uint32_t obj = ctx.r3.u32; const double t = SwsNow();
+  std::unique_lock<std::mutex> lk(g_dare_mu);
   if (DareStream* s = DareSlot(base, obj, t)) {
     const uint32_t state = Rd32(base, obj + 4), end = Rd32(base, obj + 0x130), pk = Rd32(base, obj + 0x124);
     const uint32_t a = Rd32(base, obj + 0x1B8), b = Rd32(base, obj + 0x1BC);
@@ -173,10 +179,13 @@ extern "C" REX_FUNC(sub_82EC12C8) {   // FillPacket(stream* this, slot): 1 = pac
           REXLOG_INFO("sws dare: stream {:08X} stopped feeding its decoder after {} packets ({:.0f} s): {} samples owed, none arriving. Written off (#{} for this stream, {} in all)", obj, pk, t - s->t0, owed, s->forgiven, n);
       }
     }
+    lk.unlock();                       // never hold the lock across the game's own code
     __imp__sub_82EC12C8(ctx, base);
+    lk.lock();
+    if (s->obj != obj) return;         // the slot was given to another stream meanwhile
     // Which of the game's own reasons keeps a stream unfed: state, the "no more data" flag, or the throttle.
     if (ctx.r3.u32 != 0) { s->t_fed = t; s->starve_logged = false; }
-    else if (!s->starve_logged && t - s->t_fed >= 2.0) {
+    else if (g_dare_diag && !s->starve_logged && t - s->t_fed >= 2.0) {
       s->starve_logged = true;
       const uint32_t tbl = Rd32(base, obj + 0x128);
       const uint32_t total = Readable(base, tbl, 8) ? Rd32(base, tbl + 4) : 0;
@@ -186,6 +195,7 @@ extern "C" REX_FUNC(sub_82EC12C8) {   // FillPacket(stream* this, slot): 1 = pac
     }
     return;
   }
+  lk.unlock();
   __imp__sub_82EC12C8(ctx, base);
 }
 
@@ -211,6 +221,8 @@ void SwsXmaSnapshot(const char* why) {
   // read position for 10 s. Logged once per episode; the first two episodes also write every thread's stack, which
   // shows what the game's stream feeder is waiting on.
   static uint64_t s_key[320]; static double s_since[320]; static bool s_reported[320]; static int s_dumps = 0;
+  static std::mutex s_mu;            // called from the sampler thread and from the menu's "mark" item
+  std::lock_guard<std::mutex> s_lk(s_mu);
   bool want_dump = false;
   auto* rt = rex::Runtime::instance();
   if (!rt) return;

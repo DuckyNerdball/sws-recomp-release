@@ -41,7 +41,7 @@ def read_dir(f, base, sector, size, prefix, out, depth=0):
         if left == 0xFFFF:
             continue
         name = table[pos + 14:pos + 14 + name_len].decode('latin-1')
-        if not name or '/' in name or '\\' in name or name in ('.', '..'):
+        if not name or '/' in name or '\\' in name or ':' in name or name in ('.', '..'):
             sys.exit('xiso: bad file name in the image')
         if left:
             stack.append(left)

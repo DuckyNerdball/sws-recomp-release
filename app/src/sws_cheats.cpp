@@ -145,6 +145,7 @@ std::atomic<uint32_t> g_boost_pushes{0};
 std::atomic<uint32_t> g_rider_board{0};           // the local rider's BoardComponent (learned at the FocusComponent sync)
 std::atomic<float> g_rider_speed{0.0f};
 std::atomic<bool> g_boost_hold{true};             // uphill boost keeps the heading (steer with the stick)
+std::atomic<bool> g_dev_log{false};               // SWS_STATUS or SWS_XMA_DIAG set (tools\run.ps1 does, Play.cmd does not): diagnostic log lines
 std::atomic<bool> g_boost_climbing{false};
 std::atomic<uint32_t> g_ragdolls{0}, g_ctl_ragdolls{0}, g_bails{0};   // diagnostics: ragdoll components created, bail events raised
 std::atomic<int> g_riders{1};                     // other riders: 1 as the game wants, 2 twice as many, 3 three times
@@ -303,19 +304,20 @@ void FocusUse(float cur, float want) {
   if (t - win_t >= 0.5) { g_use_rate = win_sum / float(t - win_t); win_sum = 0.0f; win_t = t; }
   // WRONG idea, removed: "focus drops = a power is used". The game takes 200 off every ~3.8 s whatever is held
   // (run_20261206_094644.log), so drops say nothing about the buttons. FocusEvent() below watches the events instead.
-  if (d < -0.5f && t - last_log >= 30.0) { last_log = t; REXLOG_INFO("sws focus: -{:.1f} tick (have {:.1f})", -d, cur); }
+  if (g_dev_log && d < -0.5f && t - last_log >= 30.0) { last_log = t; REXLOG_INFO("sws focus: -{:.1f} tick (have {:.1f})", -d, cur); }
 }
 // Called from the event-pool hooks: the game is about to raise a focus event. Remember and log what is held.
 void FocusEvent(int kind) {
   static std::atomic<double> last_t[3]; static std::atomic<uint32_t> last_pad[3];
   ++g_evt_count[kind];
+  if (!g_hud.load() && !g_dev_log) return;           // nobody is looking: no pad read, no log line
   const double t = SwsNow();
   if (t - last_t[kind].load() < 0.2) return;         // at most 5 pad reads a second per kind
   const uint32_t pad = PadBits(ReadPad());
   const bool same = pad == last_pad[kind].load() && t - last_t[kind].load() < 5.0;
   last_t[kind] = t; last_pad[kind] = pad;
   g_evt_kind = kind; g_evt_pad = pad; g_evt_t = t;
-  if (!same) REXLOG_INFO("sws focus event: {} (#{}) while holding [{}]", kEvtName[kind], g_evt_count[kind].load(), PadText(pad));
+  if (!same && g_dev_log) REXLOG_INFO("sws focus event: {} (#{}) while holding [{}]", kEvtName[kind], g_evt_count[kind].load(), PadText(pad));
 }
 
 // ---- engine objects ----
@@ -449,13 +451,14 @@ void BoardTick(PPCContext& ctx, uint8_t* base, uint32_t bc) {
   g_rider_speed = sp;
   if (sp > 4.0f) { b.last_dir[0] = v[0] / sp; b.last_dir[1] = v[1] / sp; b.last_dir[2] = v[2] / sp; }   // direction of travel
   const int mode = g_boost.load();
+  if (!mode) { b.pushing = false; b.climb = false; g_boost_climbing = false; return; }   // boost off: no pad read, nothing written
   if (t - b.t_pad >= 0.03) {
     b.t_pad = t; const PadState p = ReadPad();
     b.ls_up = p.ok && p.ly > 16000;
     const float x = p.ok ? float(p.lx) / 32767.0f : 0.0f;
     b.lx = std::fabs(x) < 0.25f ? 0.0f : (x > 0 ? (x - 0.25f) : (x + 0.25f)) / 0.75f;
   }
-  if (!mode || !base[fc + 0x25] || !b.ls_up) {                        // off, Focus off, or stick not forward
+  if (!base[fc + 0x25] || !b.ls_up) {                                 // Focus off, or stick not forward
     if (b.pushing) REXLOG_INFO("sws boost: stopped after {:.1f} s: {:.1f} -> {:.1f} m/s{}", t - b.t_start, b.sp_start, sp, b.climb ? " (was holding the heading uphill)" : "");
     b.pushing = false; b.climb = false; g_boost_climbing = false;
     return;
@@ -679,7 +682,7 @@ void HerderAfter(PPCContext& ctx, uint8_t* base, uint32_t mgr) {
   {   // riders gone, or a big change in one update: record the manager's switches (what they mean is not all known yet)
     const uint32_t live = Rd32(base, mgr + kPool0 + 0x10) >> 18, want = Rd32(base, mgr + kPool0);
     const bool emptied = !live && h.last_live, jump = live + 6 < h.last_live || live > h.last_live + 6;
-    if (emptied || jump || (!live && want && t - h.t_empty_log >= 10.0)) {
+    if (g_dev_log && (emptied || jump || (!live && want && t - h.t_empty_log >= 10.0))) {
       if (!live) h.t_empty_log = t;
       const uint32_t g = Readable(base, 0x8325DAF0, 4) ? Rd32(base, 0x8325DAF0) : 0;
       REXLOG_INFO("sws riders: {} -> {} out there ({} wanted). Manager flags b4..ba {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X}, f4 {}, 1c0 {}, 1e0 {}, radii {:.0f} {:.0f} {:.0f}, no-crowds switch {}, spawned this update {}",
@@ -708,7 +711,7 @@ void HerderAfter(PPCContext& ctx, uint8_t* base, uint32_t mgr) {
     for (const Member& m : live) if (m.entity == k.entity) { alive = true; break; }
     if (!alive) { k.logged_a = k.logged_b = true; continue; }
     if (t < k.hold_until) {                                            // hold the velocity for a moment so one lost write does not undo it
-      if (k.board && Readable(base, k.board, 0x4E0)) { WrF(base, k.board + kBoardVel, k.v[0]); WrF(base, k.board + kBoardVel + 4, k.v[1]); WrF(base, k.board + kBoardVel + 8, k.v[2]); }
+      if (k.board && Readable(base, k.board, 0x4E0) && Rd32(base, k.board + 8) == k.entity) { WrF(base, k.board + kBoardVel, k.v[0]); WrF(base, k.board + kBoardVel + 4, k.v[1]); WrF(base, k.board + kBoardVel + 8, k.v[2]); }
       continue;
     }
     const bool second = t >= k.hold_until + 1.0;
@@ -813,7 +816,8 @@ void AutoParse() {
     g_auto.any = true;
     REXLOG_INFO("sws cheats: SWS_CHEAT={}", s);
   }
-  if (const char* s = std::getenv("SWS_STATUS"); s && s[0]) { g_auto.status_every = std::atoi(s); if (g_auto.status_every < 1) g_auto.status_every = 5; }
+  if (const char* x = std::getenv("SWS_XMA_DIAG"); x && x[0]) g_dev_log = true;
+  if (const char* s = std::getenv("SWS_STATUS"); s && s[0]) { g_dev_log = true; g_auto.status_every = std::atoi(s); if (g_auto.status_every < 1) g_auto.status_every = 5; }
 }
 void AutoTick() {
   const double t = SwsNow();
@@ -868,9 +872,12 @@ class Menu final : public rex::ui::ImGuiDialog {
       {"EXPERIMENTAL (may skip or break progression; use a throwaway save)", nullptr, nullptr},
       {"Mountain-available checks always pass", [] { g_pass_mountains = !g_pass_mountains; }, [] { return OnOffSeen(g_pass_mountains, g_seen_mountains, g_false_mountains); }},
       {"Requirement checks always pass (challenges)", [] { g_pass_requirements = !g_pass_requirements; }, [] { return OnOffSeen(g_pass_requirements, g_seen_requirements, g_false_requirements); }},
-      {"DIAGNOSTICS", nullptr, nullptr},
-      {"Mark in the log: the music just stopped (also writes thread stacks)", [] { REXLOG_INFO("sws MARK music-stopped t={:.1f}", SwsNow()); SwsXmaSnapshot("mark"); BsDumpThreads("music"); }, nullptr},
     };
+    // Developer runs only (tools\run.ps1): this item stops every thread for a moment to read its stack.
+    if (g_dev_log) {
+      items_.push_back({"DIAGNOSTICS", nullptr, nullptr});
+      items_.push_back({"Mark in the log: the music just stopped (also writes thread stacks)", [] { REXLOG_INFO("sws MARK music-stopped t={:.1f}", SwsNow()); SwsXmaSnapshot("mark"); BsDumpThreads("music"); }, nullptr});
+    }
   }
 
  protected:
@@ -934,8 +941,9 @@ class Menu final : public rex::ui::ImGuiDialog {
   // Small always-on list of the focus-power controls, shown while a rider exists. No input, no focus.
   void DrawHud() {
     const int where = g_hud.load();
+    if (!where) return;
     uint8_t* base = SwsBase(); const uint32_t c = Rider();
-    if (!where || !c) return;
+    if (!c) return;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     const bool right = where == 2 || where == 4, bottom = where >= 3;
     const float m = 24.0f;
@@ -1113,19 +1121,19 @@ extern "C" REX_FUNC(sub_825550C8) {
   const uint32_t self = ctx.r3.u32;
   __imp__sub_825550C8(ctx, base);
   const uint32_t n = ++g_ragdolls;
-  if (n <= 10 || (n % 100) == 0) REXLOG_INFO("sws ragdoll: RagdollComponent #{} constructed at {:08X}", n, self);
+  if (g_dev_log && (n <= 10 || (n % 100) == 0)) REXLOG_INFO("sws ragdoll: RagdollComponent #{} constructed at {:08X}", n, self);
 }
 extern "C" REX_FUNC(sub_827A09E0) {
   const uint32_t self = ctx.r3.u32;
   __imp__sub_827A09E0(ctx, base);
   const uint32_t n = ++g_ctl_ragdolls;
-  if (n <= 10 || (n % 100) == 0) REXLOG_INFO("sws ragdoll: ControlledRagdollComponent #{} constructed at {:08X}", n, self);
+  if (g_dev_log && (n <= 10 || (n % 100) == 0)) REXLOG_INFO("sws ragdoll: ControlledRagdollComponent #{} constructed at {:08X}", n, self);
 }
 extern "C" REX_FUNC(sub_827C8218) {
   __imp__sub_827C8218(ctx, base);
   static std::atomic<double> last{-1.0e9};
   const uint32_t n = ++g_bails; const double t = SwsNow();
-  if (n <= 20 || t - last.load() >= 1.0) { last = t; REXLOG_INFO("sws bail: BailingEvent #{} raised (any rider); local rider at {:.1f} m/s", n, g_rider_speed.load()); }
+  if (g_dev_log && (n <= 20 || t - last.load() >= 1.0)) { last = t; REXLOG_INFO("sws bail: BailingEvent #{} raised (any rider); local rider at {:.1f} m/s", n, g_rider_speed.load()); }
 }
 
 // ---- other riders ----
