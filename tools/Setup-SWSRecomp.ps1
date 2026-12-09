@@ -235,7 +235,7 @@ Configure   # 0.10 only picks up generated sources.cmake at configure time
 # ---------- 5. build ----------
 $exe = Join-Path $App "out\build\$Preset\$Proj.exe"
 if (-not $SkipBuild) {
-    Step '5/6 Build (first build about 1 h; later ones 2-3 min)'
+    Step '5/6 Build (a few minutes on a fast PC, up to an hour on a slow one)'
     $sw = [Diagnostics.Stopwatch]::StartNew()
     cmake --build --preset $Preset 2>&1 | Tee-Object (Join-Path $Logs "build_$stamp.log") | Select-String -Pattern '^\[\d+/\d+\]|error' | ForEach-Object {
         if ($_.Line -match '^\[(\d+)/(\d+)\]') { if (([int]$Matches[1] % 20) -eq 0 -or $Matches[1] -eq $Matches[2]) { Write-Host $_.Line.Substring(0, [math]::Min(110, $_.Line.Length)) } } else { Write-Host $_.Line }

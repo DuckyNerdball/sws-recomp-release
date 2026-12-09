@@ -48,3 +48,8 @@ gamecontrollerdb.txt
 __pycache__/
 *.pyc
 auto/
+
+# files RecompLauncher writes when a folder is added as a local build
+recomplauncher-achievements.json
+recompdata/
+.recomplauncher-tmp/
