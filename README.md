@@ -1,5 +1,7 @@
 # Shaun White Snowboarding (Xbox 360) - PC recompilation
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 Shaun White Snowboarding's Xbox 360 program (title ID 5553081E), recompiled from PowerPC to native x86-64 with
 the ReXGlue SDK, so it runs on Windows without an emulator.
 
@@ -9,8 +11,11 @@ no title update; `default.xex` SHA-1 7C8D0274C61702246B099F4B4415FEF7FB9AE488). 
 supported.
 
 ## Install
-**RecompLauncher:** add the game, give it your `.iso`, tick "Build tools", press Set Up. The first build takes
-one to two hours and needs about 40 GB free.
+**RecompLauncher:** add the game, give it your `.iso`, tick "Build tools", press Set Up. The first build took
+9 minutes on the test PC (16 threads); a slower PC takes longer. Keep about 15 GB free, plus about 10 GB if the
+build tools have to be installed.
+
+Windows 10/11 x64 only. Linux, Steam Deck and Proton are untested; the setup step needs Visual Studio's build tools.
 
 **By hand:** download the setup package from Releases, then
 
@@ -34,6 +39,9 @@ administrator prompt) and means you accept Microsoft's Visual Studio licence ter
 - A crash when an avalanche started was fixed but not seen again since; it is unconfirmed.
 - Only the disc version above is supported. No title update, no online. Downloadable content is not covered.
 - If setup fails, the reason is in `install.log` beside the setup package.
+- Everything the setup makes stays in the game's folder (`src`, `tools`, `userdata`). The one thing outside it is
+  Visual Studio Build Tools and LLVM, when you let setup install them: they are ordinary system installs and stay
+  when the game is removed.
 
 ## How it is built
 `tools\Setup-SWSRecomp.ps1` reads the disc image (`tools\xiso.py`), checks `default.xex`, downloads the ReXGlue SDK

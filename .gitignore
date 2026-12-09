@@ -6,6 +6,7 @@ dumps/
 out/
 app/out/
 game/
+game.partial/
 **/userdata/
 
 # generated code (regenerate via tools\Setup-SWSRecomp.ps1)

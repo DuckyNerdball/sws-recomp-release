@@ -19,6 +19,8 @@ param(
     [switch]$Launcher
 )
 $ErrorActionPreference = 'Continue'   # native tools write to stderr; exit codes are checked by hand
+try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false) } catch {}   # the launcher reads this step's output as UTF-8
+if (-not $InstallDir) { $InstallDir = $PSScriptRoot }
 $RepoUrl = 'https://github.com/DuckyNerdball/sws-recomp-release.git'
 $InstallDir = $InstallDir.TrimEnd('\', '/')
 $Ready = Join-Path $InstallDir 'sws_ready.txt'
@@ -38,6 +40,32 @@ function Note([string]$m) { [Console]::Out.WriteLine($m); Add-Content -LiteralPa
 
 New-Item -ItemType Directory -Force $InstallDir | Out-Null
 Note "Install-SWS: InstallDir=$InstallDir Branch=$Branch Iso='$Iso'"
+
+# ---- 0. leftovers of a setup that was cancelled or cut off ----
+# The launcher ends the whole process tree on Cancel, so nothing gets to clean up after itself: git lock files and
+# half-unpacked tool folders are cleared here, before anything else runs. (A developer checkout named by sws_src.txt
+# is never touched: only folders inside InstallDir are.)
+function Clear-GitLocks([string]$repo) {
+    $g = Join-Path $repo '.git'
+    if (Test-Path -LiteralPath $g -PathType Container) {
+        Get-ChildItem -LiteralPath $g -Recurse -Force -File -Filter '*.lock' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    }
+}
+Clear-GitLocks (Join-Path $InstallDir 'src')
+Clear-GitLocks (Join-Path $InstallDir 'src\.deps\rexglue-sdk')
+$toolsDir = Join-Path $InstallDir 'tools'
+if (Test-Path -LiteralPath $toolsDir) {
+    Get-ChildItem -LiteralPath $toolsDir -Directory -Filter '*.partial' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+}
+# Unpack a downloaded tool beside its final folder and rename it when complete, so a cut-off unpack never looks finished.
+function Expand-Tool([string]$zip, [string]$dir) {
+    $part = "$dir.partial"
+    New-Item -ItemType Directory -Force (Split-Path -Parent $dir) | Out-Null
+    Remove-Item -LiteralPath $part -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+    Expand-Archive -LiteralPath $zip -DestinationPath $part -Force
+    Rename-Item -LiteralPath $part -NewName (Split-Path -Leaf $dir)
+}
 
 # ---- 1. build tools: found, or installed here ----
 # Git: a portable copy in <InstallDir>\tools\git (no administrator rights).
@@ -67,8 +95,7 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
         if (-not $asset) { throw 'no MinGit 64-bit zip in the latest Git for Windows release' }
         $zip = Join-Path $Tmp $asset.name
         Get-File $asset.browser_download_url $zip
-        New-Item -ItemType Directory -Force $gitDir | Out-Null
-        Expand-Archive -LiteralPath $zip -DestinationPath $gitDir -Force
+        Expand-Tool $zip $gitDir
         Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
     } catch { Note "Git download failed: $($_.Exception.Message)" }
     if (Test-Path (Join-Path $gitDir 'cmd\git.exe')) { $env:Path = (Join-Path $gitDir 'cmd') + ';' + $env:Path }
@@ -177,8 +204,7 @@ function Add-PortableTool([string]$name, [string]$repo, [string]$assetPattern, [
             if (-not $asset) { throw "no Windows zip in the latest $name release" }
             $zip = Join-Path $Tmp $asset.name
             Get-File $asset.browser_download_url $zip
-            New-Item -ItemType Directory -Force $dir | Out-Null
-            Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
+            Expand-Tool $zip $dir
             Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
         } catch { Note "${name} download failed: $($_.Exception.Message)" }
         $exe = Get-ChildItem $dir -Recurse -Filter "$name.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -199,8 +225,7 @@ if (-not (Test-Python)) {
         try {
             $zip = Join-Path $Tmp 'python-embed.zip'
             Get-File 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip' $zip
-            New-Item -ItemType Directory -Force $pyDir | Out-Null
-            Expand-Archive -LiteralPath $zip -DestinationPath $pyDir -Force
+            Expand-Tool $zip $pyDir
             Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
         } catch { Note "Python download failed: $($_.Exception.Message)" }
     }
@@ -221,6 +246,11 @@ if (Test-Path $dev) {
 } else {
     Progress 0.03 'Downloading the project source'
     $env:GIT_TERMINAL_PROMPT = '0'   # never wait for a password in a windowless step
+    # A download of the source that was cut off leaves a folder git cannot use. Nothing was built in it yet: start it again.
+    if ((Test-Path -LiteralPath $Src) -and -not (Test-Path -LiteralPath (Join-Path $Src 'tools\Setup-SWSRecomp.ps1'))) {
+        Note 'Removing an unfinished download of the source'
+        Remove-Item -LiteralPath $Src -Recurse -Force -ErrorAction SilentlyContinue
+    }
     if (Test-Path (Join-Path $Src '.git')) {
         git -C $Src fetch --tags origin
         if ($LASTEXITCODE -ne 0) { Fail 'Could not update the source (git fetch failed). Check your connection and access to the repository.' 6 }
@@ -256,7 +286,14 @@ $env:SWS_LAUNCHER = '1'
 $a = @('-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-File', (Join-Path $Src 'tools\Setup-SWSRecomp.ps1'), '-NoLaunch')
 if ($Iso) { $a += @('-Iso', $Iso) }
 $script:wrongDisc = $false
-& powershell @a 2>&1 | ForEach-Object { $l = "$_"; if ($l -match 'Different disc version') { $script:wrongDisc = $true }; Relay $l }
+$script:badImage = $false
+& powershell @a 2>&1 | ForEach-Object { $l = "$_"; if ($l -match 'Different disc version') { $script:wrongDisc = $true }; if ($l -match 'Reading the disc image failed') { $script:badImage = $true }; Relay $l }
+# "wrong-input <id> <reason>" sends the player back to the disc row on the launcher's setup screen with the reason.
+if ($script:badImage) {
+    [Console]::Out.WriteLine('wrong-input game That file could not be read as an Xbox 360 disc image of this game. Pick the .iso made from your own disc.')
+    Fail 'The disc image could not be read.' 2
+}
+if ($script:wrongDisc) { [Console]::Out.WriteLine('wrong-input game This is a different version of the disc. This build needs the Xbox 360 retail disc of Shaun White Snowboarding (no title update).') }
 if ($script:wrongDisc) { Fail 'This is not the supported disc: the Xbox 360 retail disc of Shaun White Snowboarding (default.xex SHA-1 7C8D0274C61702246B099F4B4415FEF7FB9AE488) is needed.' 5 }
 if (-not (Test-Path $Exe) -or -not (Test-Path $Game) -or -not (Test-Path $Run)) {
     Fail "The build did not finish. Logs: $(Join-Path $Src 'logs') (newest setup_*, codegen_* and build_* files)" 4

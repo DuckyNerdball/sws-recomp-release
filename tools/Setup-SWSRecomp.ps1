@@ -59,15 +59,19 @@ else {
     $pyx = (Get-Command python -ErrorAction SilentlyContinue).Source
     if (-not $pyx) { $pyx = (Get-Command py -ErrorAction SilentlyContinue).Source }
     if (-not $xiso -and -not $pyx) { Fail 'Python is needed to read the disc image (tools\xiso.py). Install Python 3 and run again.' }
-    if (Test-Path $Game) { Remove-Item $Game -Recurse -Force }   # a half-extracted folder must not look finished
+    # Read into game.partial and rename when complete: a read that was cancelled or cut off must never look finished.
+    $part = "$Game.partial"
+    if (Test-Path $part) { Remove-Item $part -Recurse -Force }
+    if (Test-Path $Game) { Remove-Item $Game -Recurse -Force }
     Write-Host "extracting $Iso -> $Game (4.6 GB, 41 files)"
     Push-Location $Repo
     $ErrorActionPreference = 'Continue'
-    if ($xiso) { & $xiso -d $Game -x $Iso | Select-Object -Last 3 }
-    else { & $pyx (Join-Path $Tools 'xiso.py') $Iso $Game | Select-Object -Last 2 }
+    if ($xiso) { & $xiso -d $part -x $Iso | Select-Object -Last 3 }
+    else { & $pyx (Join-Path $Tools 'xiso.py') $Iso $part | Select-Object -Last 2 }
     $code = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
     Pop-Location
+    if ($code -eq 0 -and (Test-Path (Join-Path $part 'default.xex'))) { Rename-Item -LiteralPath $part -NewName (Split-Path -Leaf $Game) }
     if ($code -ne 0 -or -not (Test-Path $xex)) { Fail 'Reading the disc image failed (no default.xex). Is it an Xbox 360 disc image of this game?' }
 }
 

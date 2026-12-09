@@ -46,6 +46,7 @@ if ($ownSdk -and $NoXmaCarry) { $a += @('--xma_split_frame_carry=false') }
 Set-Location $Repo   # crash_trace.cpp writes logs\crash_*.txt relative to the working dir
 $p = Start-Process $exe -ArgumentList $a -WorkingDirectory $Repo -PassThru
 $p.WaitForExit()
+"exit code: $($p.ExitCode)" | Add-Content ($log + '.args.txt')
 # A crash on a function the recompiler never saw ("FATAL ... unregistered function at guest address X") is fixed by declaring X.
 # Do that here so the next rebuild already has it.
 $man = Join-Path $Repo 'app\sws_manifest.toml'

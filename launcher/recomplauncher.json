@@ -5,17 +5,16 @@
   "repo": "DuckyNerdball/sws-recomp-release",
   "inputs": [
     {
-      "id": "disc",
-      "label": "Shaun White Snowboarding disc image",
-      "role": "disc",
+      "id": "game",
+      "label": "Your Shaun White Snowboarding Xbox 360 disc image (.iso)",
       "formats": [{ "type": "file", "extensions": ["iso"] }],
       "check": { "ids": ["5553081E"] }
     }
   ],
   "prepare": {
     "program": ["Prepare.cmd"],
-    "args": ["-Launcher", "-InstallDir", "{install}", "-Iso:{input:disc}", "-Branch", "main"],
-    "label": "Building the game from your disc (one to two hours the first time)",
+    "args": ["-Launcher", "-InstallDir", "{install}", "-Iso:{input:game}", "-Branch", "main"],
+    "label": "Building the game from your disc (10 minutes on a fast PC, longer on a slow one)",
     "options": [
       {
         "id": "build_tools",
@@ -37,7 +36,7 @@
     "game": [{ "path": "{install}/src" }],
     "logs": [{ "path": "{install}/src/logs" }]
   },
-  "saves": ["{install}/userdata"],
+  "saves": ["{install}/userdata", "{install}/src/app/out/build/win-amd64-relwithdebinfo/sws_cheats.cfg"],
   "settings": [
     {
       "id": "picture",
