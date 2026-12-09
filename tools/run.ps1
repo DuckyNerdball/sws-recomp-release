@@ -1,4 +1,4 @@
-# Shaun White Snowboarding recomp launcher. Newest logs\run_*.log is what Claude reads.
+# Shaun White Snowboarding recomp launcher. Each run writes logs\run_*.log (the newest one is the one to read after a problem).
 #   -Scale 1..4      internal render scale. Default 2 = 2560x1440 (1 = the console's 1280x720; use it if the picture
 #                    breaks or the frame rate drops)                -Profile x   use run\userdata_x (experiments)
 #   -Aa fxaa|fxaa_extreme|none   edge smoothing on the final image (default fxaa). Textures always get 16x anisotropic.
