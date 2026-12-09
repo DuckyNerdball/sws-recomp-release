@@ -1,0 +1,53 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Shaun White Snowboarding",
+  "repo": "DuckyNerdball/sws-recomp-release",
+  "inputs": [
+    {
+      "id": "disc",
+      "label": "Shaun White Snowboarding disc image",
+      "role": "disc",
+      "formats": [{ "type": "file", "extensions": ["iso"] }],
+      "check": { "ids": ["5553081E"] }
+    }
+  ],
+  "prepare": {
+    "program": ["Prepare.cmd"],
+    "args": ["-Launcher", "-InstallDir", "{install}", "-Iso:{input:disc}", "-Branch", "main"],
+    "label": "Building the game from your disc (one to two hours the first time)",
+    "options": [
+      {
+        "id": "build_tools",
+        "label": "Build tools: Visual Studio Build Tools, LLVM and Git",
+        "note": "Needed to build the game on your PC. Installed only if missing (about 10 GB); Windows asks for administrator approval once.",
+        "os": ["windows"],
+        "required": true,
+        "args": ["-AcceptVsLicense"],
+        "license": { "name": "Microsoft Visual Studio license terms", "url": "https://visualstudio.microsoft.com/license-terms/" }
+      }
+    ],
+    "done": ["{install}/sws_ready.txt"],
+    "keeps_copy": true
+  },
+  "start": {
+    "program": ["Play.cmd"]
+  },
+  "folders": {
+    "game": [{ "path": "{install}/src" }],
+    "logs": [{ "path": "{install}/src/logs" }]
+  },
+  "saves": ["{install}/userdata"],
+  "settings": [
+    {
+      "id": "picture",
+      "label": "Picture",
+      "help": "Sharp renders four times the console's pixels. Fast is the console's 720p, for slower graphics cards.",
+      "in": "args",
+      "choices": [
+        { "label": "Sharp (1440p + FXAA)", "args": ["sharp"] },
+        { "label": "Fast (720p + FXAA)", "args": ["fast"] }
+      ]
+    }
+  ]
+}
